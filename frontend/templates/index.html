@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VisionX Road</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="#search"><span class="logo" aria-hidden="true"></span>VisionX <span>Road</span></a>
+    <nav aria-label="Main navigation">
+      <a href="#search" data-view="search">Search</a>
+      <a href="#monitor" data-view="monitor">PDC Monitor</a>
+      <a href="#benchmarks" data-view="benchmarks">Benchmarks</a>
+      <a href="#datasets" data-view="datasets">Datasets</a>
+    </nav>
+    <span id="index-status" class="status" role="status">Checking index</span>
+  </header>
+  <main>
+    <section id="search" class="view">
+      <div class="page-title">
+        <h1>Road-scene search</h1>
+        <p>Find images by annotated categories or by similarity to a reference photo.</p>
+      </div>
+      <div class="search-layout">
+        <form id="search-form" class="panel">
+          <fieldset class="search-type">
+            <legend class="sr-only">Search type</legend>
+            <label><input type="radio" name="kind" value="category" checked><span>By category</span></label>
+            <label><input type="radio" name="kind" value="image"><span>By image</span></label>
+          </fieldset>
+          <fieldset id="category-options">
+            <legend>Object categories</legend>
+            <p class="hint">Select all categories a result should contain.</p>
+            <div class="category-grid">
+              {% for label in categories %}
+                <label class="category"><input type="checkbox" name="categories" value="{{ label }}"><span>{{ label }}</span></label>
+              {% endfor %}
+            </div>
+          </fieldset>
+          <div id="upload-options" hidden>
+            <label for="reference">Reference photo</label>
+            <p class="hint">JPEG up to 12 MB.</p>
+            <input id="reference" name="image" type="file" accept="image/jpeg,.jpg,.jpeg">
+          </div>
+          <div class="settings">
+            <label>Dataset index
+              <select name="dataset" id="search-dataset"><option value="default">Default index</option></select>
+            </label>
+            <label>Execution mode
+              <select name="mode">
+                {% for name, config in modes.items() %}
+                  <option value="{{ name }}" {% if not config.available %}disabled{% endif %}>
+                    {{ {'sequential':'Sequential','openmp':'OpenMP','mpi':'MPI','hybrid':'Hybrid'}[name] }}
+                  </option>
+                {% endfor %}
+              </select>
+            </label>
+            <label>OpenMP schedule
+              <select name="schedule">
+                {% for schedule in schedules %}<option value="{{ schedule }}">{{ schedule | capitalize }}</option>{% endfor %}
+              </select>
+            </label>
+            <label>MPI distribution
+              <select name="distribution">
+                {% for distribution in distributions %}
+                  <option value="{{ distribution }}">{{ {'direct':'Direct shards','scatter':'MPI scatter','dynamic':'Dynamic dispatch'}[distribution] }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <label>Top K<input name="top_k" type="number" min="1" max="1000" value="20" required></label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" disabled>Search images</button>
+            <span id="worker-config" class="hint"></span>
+          </div>
+          <p id="search-message" role="status" class="message">Checking whether the index is ready.</p>
+        </form>
+        <aside class="panel run-summary" aria-labelledby="run-title">
+          <h2 id="run-title">Latest search</h2>
+          <dl id="run-metrics">
+            <div><dt>Execution mode</dt><dd>—</dd></div>
+            <div><dt>Images scanned</dt><dd>—</dd></div>
+            <div><dt>Search time</dt><dd>—</dd></div>
+          </dl>
+          <a href="#monitor">View rank timings <span aria-hidden="true">↗</span></a>
+        </aside>
+      </div>
+      <section id="results" aria-labelledby="results-title">
+        <div class="section-title"><h2 id="results-title">Results</h2><p id="result-count"></p></div>
+        <p id="results-empty" class="empty">Search results will appear here.</p>
+        <div id="result-grid" class="result-grid"></div>
+      </section>
+    </section>
+    <section id="monitor" class="view" hidden>
+      <div class="page-title">
+        <h1>PDC Monitor</h1>
+        <p>MPI shard sizes, OpenMP thread counts and scan time for the latest search.</p>
+      </div>
+      <p id="monitor-empty" class="empty">Run a search to see rank statistics.</p>
+      <div id="monitor-details" hidden>
+        <dl id="monitor-metrics" class="panel phase-stats"></dl>
+        <div class="table-wrap panel">
+          <table><caption class="sr-only">Stats by MPI rank</caption>
+            <thead><tr><th scope="col">MPI rank</th><th scope="col">Threads</th><th scope="col">Images scanned</th>
+              <th scope="col">Matches</th><th scope="col">Scan time</th></tr></thead>
+            <tbody id="rank-rows"></tbody>
+          </table>
+        </div>
+        <div class="table-wrap panel">
+          <table><caption>OpenMP thread workload</caption>
+            <thead><tr><th scope="col">MPI rank</th><th scope="col">Thread</th><th scope="col">Images scanned</th>
+              <th scope="col">Matches</th><th scope="col">Scan time</th><th scope="col">CPU time</th></tr></thead>
+            <tbody id="thread-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    <section id="benchmarks" class="view" hidden>
+      <div class="page-title">
+        <h1>Benchmarks</h1>
+        <p>Compare measured timings across execution modes on the same index and query.</p>
+      </div>
+      <div class="benchmark-controls">
+        <label>Dataset index
+          <select id="benchmark-dataset"><option value="default">Default index</option></select>
+        </label>
+        <label>Workload
+          <select id="benchmark-profile"><option value="single">Single query</option><option value="batch">Query batch</option></select>
+        </label>
+      </div>
+      <p id="benchmark-empty" class="empty">Loading measurements.</p>
+      <div id="benchmark-details" hidden>
+        <div class="panel benchmark-chart">
+          <div class="section-title">
+            <h2 id="benchmark-title">Median latency</h2>
+            <label class="sr-only" for="benchmark-display">Display metric</label>
+            <select id="benchmark-display">
+              <option value="latency">Latency</option><option value="throughput">Throughput</option>
+              <option value="speedup">Speedup</option><option value="efficiency">Efficiency</option>
+            </select>
+            <label class="sr-only" for="benchmark-metric">Timing phase</label>
+            <select id="benchmark-metric">
+              <option value="process_seconds">End-to-end process</option>
+              <option value="engine_seconds">C engine</option>
+              <option value="search_seconds">Distributed search</option>
+              <option value="scan_seconds">Scan only</option>
+            </select>
+          </div>
+          <p id="benchmark-workload" class="hint"></p>
+          <ul id="benchmark-bars" aria-label="Median query latency by mode"></ul>
+        </div>
+        <div class="table-wrap panel">
+          <table><caption class="sr-only">Measurements by execution mode</caption>
+            <thead><tr><th scope="col">Mode</th><th scope="col">Workers</th><th scope="col">Runs</th><th scope="col">Latency range</th>
+              <th scope="col">Images/s</th><th scope="col">Speedup</th><th scope="col">Efficiency</th></tr></thead>
+            <tbody id="benchmark-rows"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel benchmark-chart study-chart">
+        <div class="section-title">
+          <h2>Scalability and scheduling</h2>
+          <label class="sr-only" for="study-type">Experiment</label>
+          <select id="study-type">
+            <option value="size">Dataset sizes</option><option value="workers">Worker counts</option>
+            <option value="schedule">OpenMP schedules</option><option value="distribution">MPI distribution</option>
+          </select>
+          <label class="sr-only" for="study-metric">Experiment metric</label>
+          <select id="study-metric">
+            <option value="search_seconds">Query search time</option><option value="process_seconds">End-to-end / query</option>
+            <option value="mpi_seconds">MPI time</option><option value="index_mpi_seconds">Index distribution time</option>
+            <option value="cpu_utilization">Scan CPU utilization</option>
+          </select>
+        </div>
+        <p id="study-description" class="hint">Loading measured experiments.</p>
+        <ul id="study-bars" class="chart-bars" aria-label="Measured scalability and scheduling results"></ul>
+      </div>
+    </section>
+    <section id="datasets" class="view" hidden>
+      <div class="page-title">
+        <h1>Datasets and indexes</h1>
+        <p>Inspect staged BDD100K splits, category counts and index build progress.</p>
+      </div>
+      <dl id="dataset-summary" class="panel phase-stats"></dl>
+      <div class="table-wrap panel">
+        <table><caption>Available indexes</caption>
+          <thead><tr><th scope="col">Index</th><th scope="col">Split</th><th scope="col">Images indexed</th>
+            <th scope="col">Reused vectors</th><th scope="col">Index workers</th><th scope="col">Annotation release</th></tr></thead>
+          <tbody id="dataset-rows"></tbody>
+        </table>
+      </div>
+      <div class="search-layout dataset-layout">
+        <form id="index-form" class="panel">
+          <h2>Build an index</h2>
+          <div class="settings">
+            <label>Index name<input name="name" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,47}" required></label>
+            <label>Split<select name="split">
+              {% for split in splits %}<option value="{{ split }}">{{ split | capitalize }}</option>{% endfor %}
+            </select></label>
+            <label>Images<input name="limit" type="number" min="1" max="100000" value="5000" required></label>
+            <label>Index workers<input name="workers" type="number" min="1" max="16" value="2" required></label>
+            <label>Reuse embeddings from<select id="index-base" name="base"><option value="">Build from images</option></select></label>
+          </div>
+          <button type="submit">Start build</button>
+          <p id="index-job-message" class="message" role="status"></p>
+          <progress id="index-progress" hidden aria-label="Images indexed"></progress>
+        </form>
+        <aside class="panel">
+          <h2>Object categories</h2>
+          <label for="category-index" class="sr-only">Index for category counts</label>
+          <select id="category-index"></select>
+          <dl id="dataset-categories" class="category-stats"></dl>
+        </aside>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

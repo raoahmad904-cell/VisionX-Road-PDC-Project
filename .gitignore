@@ -1,0 +1,8 @@
+/build/
+/dataset/
+/index/
+/indices/
+/results/
+/models/*.onnx
+__pycache__/
+/.venv/
